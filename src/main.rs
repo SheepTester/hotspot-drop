@@ -7,7 +7,11 @@ use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, BodyStream};
 use http_body_util::{Full, StreamBody};
 use hyper::body::{Bytes, Frame};
-use hyper::header::{CONTENT_LENGTH, CONTENT_TYPE};
+use hyper::header::{
+    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
+    CONTENT_LENGTH, CONTENT_TYPE,
+};
+use hyper::http::response::Builder;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
@@ -29,6 +33,13 @@ fn escape_html(text: &str) -> String {
         .replace("\"", "&quot;")
 }
 
+fn response() -> Builder {
+    Response::builder()
+        .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(ACCESS_CONTROL_ALLOW_METHODS, "GET, POST")
+        .header(ACCESS_CONTROL_ALLOW_HEADERS, "*")
+}
+
 const BAR_STYLE: &str = "[{elapsed_precise}] {msg} {wide_bar:.cyan/blue} {decimal_bytes} / {decimal_total_bytes} ({decimal_bytes_per_sec}) ";
 const SPINNER_STYLE: &str =
     "[{elapsed_precise}] {spinner} {msg} : {decimal_bytes} ({decimal_bytes_per_sec})";
@@ -40,25 +51,23 @@ async fn handle_request(
     let url_decoded = format!(".{}", urlencoding::decode(path)?);
     let cwd = env::current_dir()?.canonicalize()?;
     let Ok(filename) = cwd.join(&url_decoded).canonicalize() else {
-        return Ok(Response::builder().status(StatusCode::NOT_FOUND).body(
+        return Ok(response().status(StatusCode::NOT_FOUND).body(
             Full::new(Bytes::from("404 Not Found :("))
                 .map_err(|e| match e {})
                 .boxed(),
         )?);
     };
     if !filename.starts_with(cwd.clone()) {
-        return Ok(Response::builder()
-            .status(StatusCode::UNPROCESSABLE_ENTITY)
-            .body(
-                Full::new(Bytes::from(
-                    "422 Unprocessable Entity: directory traversal attempt thwarted hehe",
-                ))
-                .map_err(|e| match e {})
-                .boxed(),
-            )?);
+        return Ok(response().status(StatusCode::UNPROCESSABLE_ENTITY).body(
+            Full::new(Bytes::from(
+                "422 Unprocessable Entity: directory traversal attempt thwarted hehe",
+            ))
+            .map_err(|e| match e {})
+            .boxed(),
+        )?);
     }
     let Ok(metadata) = fs::metadata(filename.clone()).await else {
-        return Ok(Response::builder().status(StatusCode::NOT_FOUND).body(
+        return Ok(response().status(StatusCode::NOT_FOUND).body(
             Full::new(Bytes::from("404 Not Found :("))
                 .map_err(|e| match e {})
                 .boxed(),
@@ -81,7 +90,7 @@ async fn handle_request(
                     .and_then(|ct| ct.to_str().ok())
                     .and_then(|ct| multer::parse_boundary(ct).ok())
                 else {
-                    return Ok(Response::builder().status(StatusCode::BAD_REQUEST).body(
+                    return Ok(response().status(StatusCode::BAD_REQUEST).body(
                         Full::from("400 Bad Request: missing multipart boundary >:(")
                             .map_err(|e| match e {})
                             .boxed(),
@@ -138,25 +147,20 @@ async fn handle_request(
                 }
             }
             _ => {
-                return Ok(Response::builder()
-                    .status(StatusCode::METHOD_NOT_ALLOWED)
-                    .body(
-                        Full::new(Bytes::from("405 Method Not Allowed :("))
-                            .map_err(|e| match e {})
-                            .boxed(),
-                    )?);
+                return Ok(response().status(StatusCode::METHOD_NOT_ALLOWED).body(
+                    Full::new(Bytes::from("405 Method Not Allowed :("))
+                        .map_err(|e| match e {})
+                        .boxed(),
+                )?);
             }
         }
 
         if let Some(new_path) = path_ends_with_slash {
-            return Ok(Response::builder()
-                .status(301)
-                .header("Location", new_path)
-                .body(
-                    Full::new(Bytes::from("Redirecting to directory listing..."))
-                        .map_err(|e| match e {})
-                        .boxed(),
-                )?);
+            return Ok(response().status(301).header("Location", new_path).body(
+                Full::new(Bytes::from("Redirecting to directory listing..."))
+                    .map_err(|e| match e {})
+                    .boxed(),
+            )?);
         }
         println!("R {}", filename.to_str().unwrap_or(""));
         let mut paths = vec![];
@@ -228,7 +232,7 @@ async fn handle_request(
         } else {
             String::new()
         };
-        Ok(Response::builder().status(StatusCode::OK).body(
+        Ok(response().status(StatusCode::OK).body(
             Full::new(
                 include_str!("./index.html")
                     .replace("{PATH}", &folder_path)
@@ -243,13 +247,11 @@ async fn handle_request(
         match req.method() {
             &Method::GET => {}
             _ => {
-                return Ok(Response::builder()
-                    .status(StatusCode::METHOD_NOT_ALLOWED)
-                    .body(
-                        Full::new(Bytes::from("405 Method Not Allowed :("))
-                            .map_err(|e| match e {})
-                            .boxed(),
-                    )?);
+                return Ok(response().status(StatusCode::METHOD_NOT_ALLOWED).body(
+                    Full::new(Bytes::from("405 Method Not Allowed :("))
+                        .map_err(|e| match e {})
+                        .boxed(),
+                )?);
             }
         }
 
@@ -282,7 +284,7 @@ async fn handle_request(
                 })),
         );
         let boxed_body = BodyExt::boxed(stream_body);
-        Ok(Response::builder()
+        Ok(response()
             .status(StatusCode::OK)
             .header(
                 CONTENT_TYPE,
